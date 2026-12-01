@@ -5,6 +5,7 @@ import {
   Clock,
   Lock,
   Plus,
+  RotateCcw,
   Target,
   Trash2,
   X,
@@ -446,14 +447,17 @@ interface HistoryViewProps {
   state: AppState;
   onAddManualSession: (session: StudySession) => void;
   onDeleteSession: (id: string) => void;
+  onZeroStudyTime: () => void;
 }
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   state,
   onAddManualSession,
   onDeleteSession,
+  onZeroStudyTime,
 }) => {
   const [historyFilter, setHistoryFilter] = useState<'all' | 'skill' | 'lesson'>('all');
+  const [confirmZero, setConfirmZero] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [studyMode, setStudyMode] = useState<StudyFocusMode>('skill');
   const [date, setDate] = useState(getTodayISO());
@@ -550,13 +554,44 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             Includes separated Skill Practice sessions, Lesson Study sessions, manual hours, and V1 imports.
           </p>
         </div>
-        <button
-          onClick={() => setModalOpen(true)}
-          className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          Add Manual Hours
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {state.sessions.length > 0 && (
+            confirmZero ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    onZeroStudyTime();
+                    setConfirmZero(false);
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-semibold text-white whitespace-nowrap"
+                >
+                  Confirm Zero (0h 00m)
+                </button>
+                <button
+                  onClick={() => setConfirmZero(false)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmZero(true)}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/5 hover:bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-600 dark:text-red-400 whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Zero All Time
+              </button>
+            )
+          )}
+          <button
+            onClick={() => setModalOpen(true)}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" />
+            Add Manual Hours
+          </button>
+        </div>
       </div>
 
       {/* Period Summary Cards */}

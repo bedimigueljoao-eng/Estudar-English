@@ -36,7 +36,7 @@ import {
 import { ResourcesView } from './components/ResourcesView';
 import { SettingsBackupView } from './components/SettingsBackupView';
 import { StudyTimerView } from './components/StudyTimerView';
-import { createInitialAppState } from './data/initialData';
+import { createFreshAppState, createInitialAppState } from './data/initialData';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   ACTIVITY_DEFAULT_SKILL,
@@ -364,6 +364,36 @@ export default function App() {
     [updateState]
   );
 
+  const handleZeroStudyTime = useCallback(
+    (fullFreshStart: boolean) => {
+      syncNativeTimerStop();
+      updateState((prev) => {
+        if (fullFreshStart) {
+          const fresh = createFreshAppState();
+          return {
+            ...fresh,
+            settings: prev.settings,
+            goals: prev.goals,
+          };
+        }
+        return {
+          ...prev,
+          sessions: [],
+          activeTimer: {
+            ...prev.activeTimer,
+            sessionId: null,
+            status: 'idle',
+            startedAtMs: null,
+            lastResumedAtMs: null,
+            accumulatedMs: 0,
+            notes: '',
+          },
+        };
+      });
+    },
+    [updateState]
+  );
+
   const sessionSecondsByTopic = useMemo(() => {
     const map: Record<string, number> = {};
     if (!state) return map;
@@ -653,6 +683,7 @@ export default function App() {
               state={state}
               onNavigate={setSection}
               onQuickStartTimer={handleQuickStartTimer}
+              onZeroStudyTime={handleZeroStudyTime}
             />
           )}
 
@@ -929,6 +960,7 @@ export default function App() {
                   sessions: prev.sessions.filter((s) => s.id !== id),
                 }))
               }
+              onZeroStudyTime={() => handleZeroStudyTime(false)}
             />
           )}
 
@@ -951,7 +983,15 @@ export default function App() {
                     : prev.goals,
                 }))
               }
-              onResetAllData={() => setState(createInitialAppState())}
+              onZeroStudyTime={handleZeroStudyTime}
+              onResetAllData={() => {
+                syncNativeTimerStop();
+                setState(createFreshAppState());
+              }}
+              onLoadDemoData={() => {
+                syncNativeTimerStop();
+                setState(createInitialAppState());
+              }}
             />
           )}
         </main>

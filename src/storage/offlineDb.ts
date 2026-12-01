@@ -195,45 +195,59 @@ export async function deletePdfFromVault(key: string): Promise<void> {
   }
 }
 
-export async function saveSpeakingAudioNote(label: string, blob: Blob): Promise<string> {
+const memoryAudioFallback: StoredAudioRecord[] = [];
+
+export async function saveSpeakingAudioNote(
+  label: string,
+  blob: Blob,
+  mimeType?: string
+): Promise<StoredAudioRecord> {
   const key = `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const record: StoredAudioRecord = {
     key,
     label,
-    mimeType: blob.type || 'audio/webm',
+    mimeType: mimeType || blob.type || 'audio/webm',
     blob,
     createdAt: Date.now(),
   };
-  const db = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_AUDIO, 'readwrite');
-    const store = tx.objectStore(STORE_AUDIO);
-    const req = store.put(record);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
-  return key;
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_AUDIO, 'readwrite');
+      const store = tx.objectStore(STORE_AUDIO);
+      const req = store.put(record);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    memoryAudioFallback.unshift(record);
+  }
+  return record;
 }
 
 export async function listSpeakingAudioNotes(): Promise<StoredAudioRecord[]> {
   try {
     const db = await openDatabase();
-    return await new Promise<StoredAudioRecord[]>((resolve, reject) => {
+    const dbRows = await new Promise<StoredAudioRecord[]>((resolve, reject) => {
       const tx = db.transaction(STORE_AUDIO, 'readonly');
       const store = tx.objectStore(STORE_AUDIO);
       const req = store.getAll();
       req.onsuccess = () => {
         const rows = (req.result as StoredAudioRecord[]) ?? [];
-        resolve(rows.sort((a, b) => b.createdAt - a.createdAt));
+        resolve(rows);
       };
       req.onerror = () => reject(req.error);
     });
+    const combined = [...dbRows, ...memoryAudioFallback];
+    return combined.sort((a, b) => b.createdAt - a.createdAt);
   } catch {
-    return [];
+    return [...memoryAudioFallback].sort((a, b) => b.createdAt - a.createdAt);
   }
 }
 
 export async function deleteSpeakingAudioNote(key: string): Promise<void> {
+  const memIdx = memoryAudioFallback.findIndex((r) => r.key === key);
+  if (memIdx >= 0) memoryAudioFallback.splice(memIdx, 1);
   try {
     const db = await openDatabase();
     await new Promise<void>((resolve, reject) => {

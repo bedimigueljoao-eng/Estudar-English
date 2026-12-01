@@ -18,7 +18,9 @@ interface SettingsBackupViewProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onRestoreFullBackup: (nextState: AppState) => void;
   onImportV1Sessions: (sessions: StudySession[], detectedLevel?: CEFRLevel) => void;
+  onZeroStudyTime: (fullFreshStart: boolean) => void;
   onResetAllData: () => void;
+  onLoadDemoData: () => void;
 }
 
 export const SettingsBackupView: React.FC<SettingsBackupViewProps> = ({
@@ -26,7 +28,9 @@ export const SettingsBackupView: React.FC<SettingsBackupViewProps> = ({
   onUpdateSettings,
   onRestoreFullBackup,
   onImportV1Sessions,
+  onZeroStudyTime,
   onResetAllData,
+  onLoadDemoData,
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
@@ -34,7 +38,7 @@ export const SettingsBackupView: React.FC<SettingsBackupViewProps> = ({
   const [restoreMessage, setRestoreMessage] = useState<string | null>(null);
   const [v1Text, setV1Text] = useState('');
   const [v1Preview, setV1Preview] = useState<V1MigrationResult | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmResetMode, setConfirmResetMode] = useState<null | 'time' | 'fresh' | 'factory'>(null);
 
   const handleExportJSON = () => {
     const payload = JSON.stringify(state, null, 2);
@@ -241,27 +245,117 @@ export const SettingsBackupView: React.FC<SettingsBackupViewProps> = ({
             Import & Restore JSON
             <input type="file" accept="application/json,.json" className="hidden" onChange={handleImportRestoreFile} />
           </label>
+        </div>
 
-          {confirmReset ? (
+        {/* Zero Time & Fresh Start Controls */}
+        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div>
+            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Start Clean / Zero Study Time (First-Time Use)
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Clear pre-loaded demo time to 0h 00m before starting your real English study journey.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {confirmResetMode === 'time' ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    onZeroStudyTime(false);
+                    setConfirmResetMode(null);
+                    setRestoreMessage('All study time cleared to 0h 00m (lessons & banks preserved).');
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-amber-600 text-xs font-semibold text-white"
+                >
+                  Confirm Zero Time (0h 00m)
+                </button>
+                <button
+                  onClick={() => setConfirmResetMode(null)}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmResetMode('time')}
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 text-xs font-semibold text-amber-700 dark:text-amber-300"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Zero Study Time (0h 00m)
+              </button>
+            )}
+
+            {confirmResetMode === 'fresh' ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    onZeroStudyTime(true);
+                    setConfirmResetMode(null);
+                    setRestoreMessage('Fresh start applied: 0h 00m studied, 0 streak, all lessons reset to Not Started.');
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-red-600 text-xs font-semibold text-white"
+                >
+                  Confirm Fresh Start (0h 00m)
+                </button>
+                <button
+                  onClick={() => setConfirmResetMode(null)}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmResetMode('fresh')}
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/5 px-4 text-xs font-semibold text-red-600 dark:text-red-400"
+              >
+                <RotateCcw className="h-4 w-4" />
+                First-Time Fresh Start (Zero Everything)
+              </button>
+            )}
+
+            {confirmResetMode === 'factory' ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    onResetAllData();
+                    setConfirmResetMode(null);
+                    setRestoreMessage('Factory reset completed with clean 0h 00m state.');
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-red-600 text-xs font-semibold text-white"
+                >
+                  Confirm Factory Reset
+                </button>
+                <button
+                  onClick={() => setConfirmResetMode(null)}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmResetMode('factory')}
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                Factory Reset
+              </button>
+            )}
+
             <button
               onClick={() => {
-                onResetAllData();
-                setConfirmReset(false);
-                setRestoreMessage('Reset to clean default V2 dataset.');
+                onLoadDemoData();
+                setConfirmResetMode(null);
+                setRestoreMessage('Demo sample dataset loaded.');
               }}
-              className="min-h-[44px] px-4 rounded-xl bg-red-600 text-xs font-semibold text-white"
+              className="min-h-[42px] px-3 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline underline-offset-2"
             >
-              Confirm Factory Reset
+              Load Demo Sample
             </button>
-          ) : (
-            <button
-              onClick={() => setConfirmReset(true)}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-red-600 dark:text-red-400"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Reset Data
-            </button>
-          )}
+          </div>
         </div>
 
         {restoreMessage && (

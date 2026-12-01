@@ -30,6 +30,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady: Boolean = false
 
@@ -48,7 +49,23 @@ class MainActivity : AppCompatActivity() {
 
     private val audioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { granted ->
+        val pending = pendingWebPermissionRequest
+        pendingWebPermissionRequest = null
+        if (pending != null) {
+            runOnUiThread {
+                try {
+                    if (granted) {
+                        pending.grant(pending.resources)
+                    } else {
+                        pending.deny()
+                    }
+                } catch (_: IllegalStateException) {
+                    // Request already handled or WebView destroyed
+                }
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -119,7 +136,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPermissionRequest(request: PermissionRequest?) {
-                request?.let { req ->
+                val req = request ?: return
+                runOnUiThread {
                     if (req.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
                         if (ContextCompat.checkSelfPermission(
                                 this@MainActivity,
@@ -128,8 +146,12 @@ class MainActivity : AppCompatActivity() {
                         ) {
                             req.grant(req.resources)
                         } else {
+                            try {
+                                pendingWebPermissionRequest?.deny()
+                            } catch (_: IllegalStateException) {
+                            }
+                            pendingWebPermissionRequest = req
                             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            req.deny()
                         }
                     } else {
                         req.grant(req.resources)

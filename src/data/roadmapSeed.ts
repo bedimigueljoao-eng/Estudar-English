@@ -1279,7 +1279,7 @@ function addDaysISO(daysFromNow: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function createPredefinedRoadmap(): RoadmapTopic[] {
+export function createPredefinedRoadmap(clean = false): RoadmapTopic[] {
   const levels: CEFRLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
   const allTopics: RoadmapTopic[] = [];
   let globalOrder = 1;
@@ -1287,26 +1287,28 @@ export function createPredefinedRoadmap(): RoadmapTopic[] {
   for (const level of levels) {
     const specs = TOPICS_BY_LEVEL[level];
     specs.forEach((spec, idx) => {
-      // Seed realistic starter progress on initial A1 lessons so deadlines & speaking consolidation shine immediately
+      // Seed starter progress on initial A1 lessons only when not starting completely clean
       let status: RoadmapTopic['status'] = 'not_started';
       let deadline: string | null = null;
       let completedDrills: number[] = [];
 
-      if (level === 'A1' && idx < 4) {
-        status = 'mastered';
-        completedDrills = [0, 1, 2];
-        deadline = addDaysISO(-10 + idx * 2);
-      } else if (level === 'A1' && idx === 4) {
-        status = 'consolidating';
-        completedDrills = [0, 1];
-        deadline = addDaysISO(2);
-      } else if (level === 'A1' && idx === 5) {
-        status = 'in_progress';
-        completedDrills = [0];
-        deadline = addDaysISO(5);
-      } else if (level === 'A1' && idx === 6) {
-        status = 'not_started';
-        deadline = addDaysISO(9);
+      if (!clean) {
+        if (level === 'A1' && idx < 4) {
+          status = 'mastered';
+          completedDrills = [0, 1, 2];
+          deadline = addDaysISO(-10 + idx * 2);
+        } else if (level === 'A1' && idx === 4) {
+          status = 'consolidating';
+          completedDrills = [0, 1];
+          deadline = addDaysISO(2);
+        } else if (level === 'A1' && idx === 5) {
+          status = 'in_progress';
+          completedDrills = [0];
+          deadline = addDaysISO(5);
+        } else if (level === 'A1' && idx === 6) {
+          status = 'not_started';
+          deadline = addDaysISO(9);
+        }
       }
 
       allTopics.push({

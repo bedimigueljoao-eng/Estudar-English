@@ -21,6 +21,11 @@ import {
   requestTimerNotificationPermission,
 } from '../services/timerBridge';
 import {
+  formatMicrophoneError,
+  startVoiceCapture,
+  type VoiceRecorderSession,
+} from '../services/voiceRecorder';
+import {
   deleteSpeakingAudioNote,
   listSpeakingAudioNotes,
   saveSpeakingAudioNote,
@@ -88,10 +93,11 @@ export const StudyTimerView: React.FC<StudyTimerViewProps> = ({
 
   // Offline Speaking Voice Self-Check Recorder
   const [isRecording, setIsRecording] = useState(false);
+  const [isSavingRecording, setIsSavingRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
   const [recorderError, setRecorderError] = useState<string | null>(null);
   const [audioNotes, setAudioNotes] = useState<AudioRecordingItem[]>([]);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  const recorderSessionRef = useRef<VoiceRecorderSession | null>(null);
 
   useEffect(() => {
     if (timer.status !== 'running') return;
@@ -100,7 +106,23 @@ export const StudyTimerView: React.FC<StudyTimerViewProps> = ({
   }, [timer.status]);
 
   useEffect(() => {
+    if (!isRecording) {
+      setRecordingSec(0);
+      return;
+    }
+    const start = Date.now();
+    const id = window.setInterval(() => {
+      setRecordingSec(Math.floor((Date.now() - start) / 1000));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [isRecording]);
+
+  useEffect(() => {
     listSpeakingAudioNotes().then(setAudioNotes);
+    return () => {
+      recorderSessionRef.current?.cancel();
+      recorderSessionRef.current = null;
+    };
   }, []);
 
   const elapsedSeconds = Math.floor(computeElapsedMs(timer, nowMs) / 1000);
@@ -152,40 +174,37 @@ export const StudyTimerView: React.FC<StudyTimerViewProps> = ({
   };
 
   const startVoiceRecording = async () => {
+    if (isRecording || isSavingRecording) return;
     setRecorderError(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setRecorderError('Microphone recording is not supported in this browser context.');
-      return;
-    }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
-      chunksRef.current = [];
-      mr.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      mr.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' });
-        const label = isLessonMode && timer.topicTitle
-          ? `${timer.level} · ${timer.topicTitle}`
-          : `${timer.level} · ${timer.skill ?? timer.activity} (Skill)`;
-        await saveSpeakingAudioNote(label, blob);
-        const updated = await listSpeakingAudioNotes();
-        setAudioNotes(updated);
-      };
-      mediaRecorderRef.current = mr;
-      mr.start();
+      const session = await startVoiceCapture();
+      recorderSessionRef.current = session;
       setIsRecording(true);
-    } catch {
-      setRecorderError('Microphone permission denied or unavailable.');
+    } catch (err) {
+      setRecorderError(formatMicrophoneError(err));
+      setIsRecording(false);
+      recorderSessionRef.current = null;
     }
   };
 
-  const stopVoiceRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
+  const stopVoiceRecording = async () => {
+    const session = recorderSessionRef.current;
+    if (!session || !isRecording) return;
+    recorderSessionRef.current = null;
+    setIsRecording(false);
+    setIsSavingRecording(true);
+    try {
+      const result = await session.stop();
+      const label =
+        isLessonMode && timer.topicTitle
+          ? `${timer.level} · ${timer.topicTitle} (${result.durationSec}s)`
+          : `${timer.level} · ${timer.skill ?? timer.activity} (${result.durationSec}s)`;
+      const saved = await saveSpeakingAudioNote(label, result.blob, result.mimeType);
+      setAudioNotes((prev) => [saved, ...prev.filter((x) => x.key !== saved.key)]);
+    } catch (err) {
+      setRecorderError(formatMicrophoneError(err));
+    } finally {
+      setIsSavingRecording(false);
     }
   };
 
@@ -547,7 +566,7 @@ export const StudyTimerView: React.FC<StudyTimerViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Speaking Drill & Offline Audio Recorder */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Mic className="h-5 w-5 text-teal-600 dark:text-teal-400" />
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -556,19 +575,25 @@ export const StudyTimerView: React.FC<StudyTimerViewProps> = ({
             </div>
             {!isRecording ? (
               <button
+                type="button"
+                disabled={isSavingRecording}
                 onClick={startVoiceRecording}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white"
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 active:scale-[0.98] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap transition"
               >
                 <Mic className="h-3.5 w-3.5" />
-                Record Voice
+                {isSavingRecording ? 'Saving...' : 'Record Voice'}
               </button>
             ) : (
               <button
+                type="button"
                 onClick={stopVoiceRecording}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 px-3.5 py-2 text-xs font-semibold text-white"
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap transition"
               >
                 <Square className="h-3.5 w-3.5" />
-                Stop Recording
+                <span className="font-mono tabular-nums">
+                  Stop ({String(Math.floor(recordingSec / 60)).padStart(2, '0')}:
+                  {String(recordingSec % 60).padStart(2, '0')})
+                </span>
               </button>
             )}
           </div>
@@ -593,7 +618,11 @@ export const StudyTimerView: React.FC<StudyTimerViewProps> = ({
             </div>
           )}
 
-          {recorderError && <p className="text-xs text-red-600 dark:text-red-400">{recorderError}</p>}
+          {recorderError && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-400">
+              {recorderError}
+            </div>
+          )}
 
           {/* Pushed Output Challenge: Speak Saved Chunks */}
           {(outputChallenge.phrases.length > 0 || outputChallenge.question) && (
@@ -803,10 +832,14 @@ const AudioPlaybackRow: React.FC<{ rec: AudioRecordingItem; onDelete: () => void
 }) => {
   const [url, setUrl] = useState<string>('');
   useEffect(() => {
-    const objUrl = URL.createObjectURL(rec.blob);
+    const typedBlob =
+      rec.blob.type || !rec.mimeType
+        ? rec.blob
+        : new Blob([rec.blob], { type: rec.mimeType });
+    const objUrl = URL.createObjectURL(typedBlob);
     setUrl(objUrl);
     return () => URL.revokeObjectURL(objUrl);
-  }, [rec.blob]);
+  }, [rec.blob, rec.mimeType]);
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-2.5 space-y-2">
@@ -817,12 +850,12 @@ const AudioPlaybackRow: React.FC<{ rec: AudioRecordingItem; onDelete: () => void
         <button
           onClick={onDelete}
           aria-label="Delete recording"
-          className="text-slate-400 hover:text-red-500 p-1"
+          className="text-slate-400 hover:text-red-500 p-1 shrink-0"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </div>
-      {url && <audio controls src={url} className="w-full h-8" />}
+      {url && <audio controls preload="metadata" src={url} className="w-full h-9" />}
     </div>
   );
 };

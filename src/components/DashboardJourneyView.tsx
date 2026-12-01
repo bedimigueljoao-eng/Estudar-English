@@ -10,6 +10,7 @@ import {
   MessagesSquare,
   Mic,
   Play,
+  RotateCcw,
   Target,
   TrendingUp,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ interface DashboardJourneyViewProps {
   state: AppState;
   onNavigate: (section: AppSection) => void;
   onQuickStartTimer: (activity: TimerActivity, topic?: RoadmapTopic) => void;
+  onZeroStudyTime: (fullFreshStart: boolean) => void;
 }
 
 const ProgressRing: React.FC<{ percent: number; label: string; subtext: string }> = ({
@@ -85,6 +87,7 @@ export const DashboardJourneyView: React.FC<DashboardJourneyViewProps> = ({
   state,
   onNavigate,
   onQuickStartTimer,
+  onZeroStudyTime,
 }) => {
   const metrics = computeDashboardMetrics(state);
   const skills = computeSkillBreakdown(state.sessions);
@@ -92,6 +95,9 @@ export const DashboardJourneyView: React.FC<DashboardJourneyViewProps> = ({
   const unlockedCount = achievements.filter((a) => a.unlocked).length;
 
   const [diagnostic, setDiagnostic] = useState<SkillWeaknessDiagnostic | null>(null);
+  const [confirmZeroOpen, setConfirmZeroOpen] = useState(false);
+
+  const hasStarterDemoSessions = state.sessions.some((s) => s.id.startsWith('seed-session-'));
 
   useEffect(() => {
     const engine = new LocalDiagnosticHeuristicEngine();
@@ -118,6 +124,46 @@ export const DashboardJourneyView: React.FC<DashboardJourneyViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {hasStarterDemoSessions && (
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+              First time using FOCOENGLISH?
+            </p>
+            <p className="text-xs text-amber-700/90 dark:text-amber-200/80">
+              Demo study hours are currently loaded. Reset everything to 0h 00m to track your real progress from day one.
+            </p>
+          </div>
+          {confirmZeroOpen ? (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => {
+                  onZeroStudyTime(true);
+                  setConfirmZeroOpen(false);
+                }}
+                className="min-h-[40px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-xs font-semibold text-white whitespace-nowrap"
+              >
+                Confirm 0h 00m Start
+              </button>
+              <button
+                onClick={() => setConfirmZeroOpen(false)}
+                className="min-h-[40px] px-3 rounded-xl border border-amber-600/30 text-xs font-semibold text-amber-800 dark:text-amber-200"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setConfirmZeroOpen(true)}
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 text-xs font-semibold text-white shrink-0 whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Start from 0h 00m
+            </button>
+          )}
+        </section>
+      )}
+
       {/* Primary Journey Hero Anchor */}
       <section className="rounded-3xl sm:rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-gradient-to-br from-white via-white to-teal-50/70 dark:from-slate-900 dark:via-slate-900 dark:to-teal-950/30 p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 sm:gap-5">

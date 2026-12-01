@@ -611,3 +611,60 @@ export function createInitialAppState(): AppState {
     lastUpdatedAt: Date.now(),
   };
 }
+
+export function createFreshAppState(): AppState {
+  return {
+    version: 2,
+    topics: createPredefinedRoadmap(true),
+    sessions: [],
+    goals: {
+      dailyMinutes: 120,
+      weeklyMinutes: 900,
+      monthlyMinutes: 3600,
+      currentLevel: 'A1',
+      targetLevel: 'B2',
+      speakingFocusTargetPercent: 35,
+    },
+    resources: STARTER_RESOURCES,
+    media: [],
+    phrases: STARTER_PHRASES,
+    questions: STARTER_QUESTIONS.map((q) => ({
+      ...q,
+      practicedCount: 0,
+      lastPracticedAt: undefined,
+    })),
+    dialogues: STARTER_DIALOGUES.map((d) => ({
+      ...d,
+      practicedCount: 0,
+      lastPracticedAt: undefined,
+    })),
+    mistakes: STARTER_MISTAKES.map((m) => ({
+      ...m,
+      status: 'practicing',
+      practicedCount: 0,
+    })),
+    settings: {
+      theme: 'dark',
+      notificationsEnabled: true,
+      keepScreenAwakeHint: true,
+      learnerName: 'English Learner',
+      speakingPriorityMode: true,
+    },
+    activeTimer: {
+      sessionId: null,
+      studyMode: 'skill',
+      status: 'idle',
+      startedAtMs: null,
+      lastResumedAtMs: null,
+      accumulatedMs: 0,
+      activity: 'Speaking',
+      customActivityName: '',
+      topicId: '',
+      topicTitle: '',
+      skill: 'Speaking',
+      level: 'A1',
+      notes: '',
+    },
+    lastUpdatedAt: Date.now(),
+  };
+}
