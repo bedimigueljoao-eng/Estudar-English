@@ -18,6 +18,10 @@ interface FocoAndroidBridgeInterface {
   requestNotificationPermission(): boolean;
   speakText?(text: string, rate: number): void;
   stopSpeaking?(): void;
+  requestAudioPermission?(): boolean;
+  startNativeRecording?(): string;
+  stopNativeRecording?(): string;
+  cancelNativeRecording?(): void;
 }
 
 declare global {

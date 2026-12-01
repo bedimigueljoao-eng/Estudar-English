@@ -1,3 +1,5 @@
+import { stopAllSpeech } from './speechVoice';
+
 export interface RecordedAudioResult {
   blob: Blob;
   mimeType: string;
@@ -29,6 +31,182 @@ function pickSupportedMimeType(): string {
     }
   }
   return '';
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+function waitForNativeAudioPermission(timeoutMs = 60000): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = window.setTimeout(() => {
+      if (done) return;
+      done = true;
+      window.removeEventListener('foco-audio-permission', handler);
+      resolve(false);
+    }, timeoutMs);
+
+    const handler = (ev: Event) => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('foco-audio-permission', handler);
+      const custom = ev as CustomEvent<{ granted?: boolean }>;
+      resolve(Boolean(custom.detail?.granted));
+    };
+
+    window.addEventListener('foco-audio-permission', handler);
+  });
+}
+
+async function tryStartNativeAndroidRecording(): Promise<VoiceRecorderSession | null> {
+  const bridge = typeof window !== 'undefined' ? window.FocoAndroidBridge : undefined;
+  if (!bridge?.startNativeRecording || !bridge?.stopNativeRecording) {
+    return null;
+  }
+
+  let parsed: { ok: boolean; code?: string; error?: string };
+  try {
+    parsed = JSON.parse(bridge.startNativeRecording());
+  } catch {
+    return null;
+  }
+
+  if (!parsed.ok && parsed.code === 'PERMISSION_REQUIRED') {
+    const granted = await waitForNativeAudioPermission();
+    if (!granted) {
+      throw new DOMException('Microphone permission denied.', 'NotAllowedError');
+    }
+    try {
+      parsed = JSON.parse(bridge.startNativeRecording());
+    } catch {
+      return null;
+    }
+  }
+
+  if (!parsed.ok) {
+    // Fall back to WebView getUserMedia if native MediaRecorder could not open
+    return null;
+  }
+
+  return {
+    stop: async () => {
+      const raw = bridge.stopNativeRecording!();
+      const res = JSON.parse(raw) as {
+        ok: boolean;
+        base64?: string;
+        mimeType?: string;
+        durationSec?: number;
+        error?: string;
+      };
+      if (!res.ok || !res.base64) {
+        throw new Error(res.error || 'No audio was captured. Speak closer to the mic for at least 1 second.');
+      }
+      const mimeType = res.mimeType || 'audio/mp4';
+      const blob = base64ToBlob(res.base64, mimeType);
+      return {
+        blob,
+        mimeType,
+        durationSec: Math.max(1, res.durationSec || 1),
+      };
+    },
+    cancel: () => {
+      try {
+        bridge.cancelNativeRecording?.();
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
+function getErrorName(err: unknown): string {
+  if (err && typeof err === 'object' && 'name' in err) {
+    const name = (err as { name?: unknown }).name;
+    if (typeof name === 'string') return name;
+  }
+  return '';
+}
+
+function isRetryableMicError(err: unknown): boolean {
+  const name = getErrorName(err);
+  return (
+    name === 'NotReadableError' ||
+    name === 'TrackStartError' ||
+    name === 'OverconstrainedError' ||
+    name === 'ConstraintNotSatisfiedError' ||
+    name === 'AbortError'
+  );
+}
+
+async function acquireMicrophoneStream(): Promise<MediaStream> {
+  const attempts: MediaStreamConstraints[] = [
+    {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    },
+    {
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    },
+    { audio: true },
+  ];
+
+  let lastErr: unknown = null;
+
+  for (const constraints of attempts) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (stream.getAudioTracks().some((t) => t.readyState === 'live')) {
+        return stream;
+      }
+      stream.getTracks().forEach((t) => t.stop());
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryableMicError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  // Last resort: enumerate specific audioinput devices (e.g. skip busy Bluetooth/virtual mic)
+  if (typeof navigator.mediaDevices.enumerateDevices === 'function') {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const audioInputs = devices.filter(
+        (d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default'
+      );
+      for (const dev of audioInputs) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { deviceId: { exact: dev.deviceId } },
+          });
+          if (stream.getAudioTracks().some((t) => t.readyState === 'live')) {
+            return stream;
+          }
+          stream.getTracks().forEach((t) => t.stop());
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+    } catch {
+      // ignore enumeration errors
+    }
+  }
+
+  throw lastErr ?? new DOMException('Could not start audio source', 'NotReadableError');
 }
 
 function encodeWavFromFloat32(samples: Float32Array, sampleRate: number): Blob {
@@ -135,19 +313,18 @@ function startWebAudioWavFallback(
 }
 
 export function formatMicrophoneError(err: unknown): string {
-  if (err instanceof DOMException) {
-    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-      return 'Microphone permission denied. Allow microphone access in your browser or Android app settings and try again.';
-    }
-    if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
-      return 'No microphone was found on this device.';
-    }
-    if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
-      return 'Microphone is currently busy in another app. Close other audio apps and try again.';
-    }
-    if (err.name === 'SecurityError') {
-      return 'Microphone requires a secure context (HTTPS or installed app).';
-    }
+  const name = getErrorName(err);
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Microphone permission denied. Allow microphone access in your browser or Android app settings and try again.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No microphone was found on this device.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Could not access microphone: it may be in use by another app or blocked by your device/system microphone settings. Close other audio apps or check system privacy permissions and try again.';
+  }
+  if (name === 'SecurityError') {
+    return 'Microphone requires a secure context (HTTPS or installed app).';
   }
   if (err instanceof Error && err.message) {
     return err.message;
@@ -156,20 +333,22 @@ export function formatMicrophoneError(err: unknown): string {
 }
 
 export async function startVoiceCapture(): Promise<VoiceRecorderSession> {
+  // Ensure TTS playback is not holding Android/browser audio focus
+  stopAllSpeech();
+
+  // Prefer native Android MediaRecorder inside APK to bypass WebView audio constraints
+  const nativeSession = await tryStartNativeAndroidRecording();
+  if (nativeSession) {
+    return nativeSession;
+  }
+
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     throw new Error(
       'Microphone access is unavailable in this browser context (requires HTTPS or Android app).'
     );
   }
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-  });
-
+  const stream = await acquireMicrophoneStream();
   const startedAtMs = Date.now();
 
   if (typeof MediaRecorder === 'undefined') {

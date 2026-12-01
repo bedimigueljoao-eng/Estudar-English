@@ -5,10 +5,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -24,6 +26,7 @@ import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -33,6 +36,9 @@ class MainActivity : AppCompatActivity() {
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady: Boolean = false
+    private var nativeRecorder: MediaRecorder? = null
+    private var nativeRecordingFile: File? = null
+    private var nativeRecordingStartedAtMs: Long = 0L
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -52,8 +58,8 @@ class MainActivity : AppCompatActivity() {
     ) { granted ->
         val pending = pendingWebPermissionRequest
         pendingWebPermissionRequest = null
-        if (pending != null) {
-            runOnUiThread {
+        runOnUiThread {
+            if (pending != null) {
                 try {
                     if (granted) {
                         pending.grant(pending.resources)
@@ -63,6 +69,13 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: IllegalStateException) {
                     // Request already handled or WebView destroyed
                 }
+            }
+            if (::webView.isInitialized) {
+                val jsFlag = if (granted) "true" else "false"
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('foco-audio-permission', { detail: { granted: $jsFlag } }));",
+                    null
+                )
             }
         }
     }
@@ -274,9 +287,188 @@ class MainActivity : AppCompatActivity() {
         fun stopSpeaking() {
             textToSpeech?.stop()
         }
+
+        @JavascriptInterface
+        fun requestAudioPermission(): Boolean {
+            val granted = ContextCompat.checkSelfPermission(
+                this@MainActivity,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runOnUiThread {
+                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            return granted
+        }
+
+        @JavascriptInterface
+        fun startNativeRecording(): String {
+            val granted = ContextCompat.checkSelfPermission(
+                this@MainActivity,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runOnUiThread {
+                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+                return JSONObject().apply {
+                    put("ok", false)
+                    put("code", "PERMISSION_REQUIRED")
+                    put("error", "Microphone permission required.")
+                }.toString()
+            }
+
+            releaseNativeRecorder(deleteFile = true)
+            try {
+                textToSpeech?.stop()
+            } catch (_: Exception) {
+            }
+
+            val outFile = File(cacheDir, "foco_voice_${System.currentTimeMillis()}.m4a")
+            val sources = intArrayOf(
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT
+            )
+            var lastError = "Unable to open device microphone."
+
+            for (audioSource in sources) {
+                val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    MediaRecorder(this@MainActivity)
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaRecorder()
+                }
+                try {
+                    recorder.setAudioSource(audioSource)
+                    recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                    recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    recorder.setAudioSamplingRate(44100)
+                    recorder.setAudioEncodingBitRate(96000)
+                    recorder.setOutputFile(outFile.absolutePath)
+                    recorder.prepare()
+                    recorder.start()
+                    nativeRecorder = recorder
+                    nativeRecordingFile = outFile
+                    nativeRecordingStartedAtMs = System.currentTimeMillis()
+                    return JSONObject().apply {
+                        put("ok", true)
+                    }.toString()
+                } catch (e: Exception) {
+                    lastError = e.message ?: e.javaClass.simpleName
+                    try {
+                        recorder.reset()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        recorder.release()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
+            outFile.delete()
+            return JSONObject().apply {
+                put("ok", false)
+                put("code", "BUSY_OR_UNAVAILABLE")
+                put("error", lastError)
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun stopNativeRecording(): String {
+            val recorder = nativeRecorder
+            val outFile = nativeRecordingFile
+            val startedAt = nativeRecordingStartedAtMs
+            nativeRecorder = null
+            nativeRecordingFile = null
+            nativeRecordingStartedAtMs = 0L
+
+            if (recorder == null || outFile == null) {
+                return JSONObject().apply {
+                    put("ok", false)
+                    put("error", "No active recording session.")
+                }.toString()
+            }
+
+            var stopFailed = false
+            try {
+                recorder.stop()
+            } catch (_: Exception) {
+                stopFailed = true
+            } finally {
+                try {
+                    recorder.reset()
+                } catch (_: Exception) {
+                }
+                try {
+                    recorder.release()
+                } catch (_: Exception) {
+                }
+            }
+
+            return try {
+                if (stopFailed || !outFile.exists() || outFile.length() == 0L) {
+                    outFile.delete()
+                    JSONObject().apply {
+                        put("ok", false)
+                        put("error", "No audio was captured. Record for at least 1 second.")
+                    }.toString()
+                } else {
+                    val bytes = outFile.readBytes()
+                    outFile.delete()
+                    val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val durationSec = ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(1L)
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("base64", encoded)
+                        put("mimeType", "audio/mp4")
+                        put("durationSec", durationSec)
+                    }.toString()
+                }
+            } catch (e: Exception) {
+                outFile.delete()
+                JSONObject().apply {
+                    put("ok", false)
+                    put("error", e.message ?: "Failed to read recorded audio.")
+                }.toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun cancelNativeRecording() {
+            releaseNativeRecorder(deleteFile = true)
+        }
+    }
+
+    private fun releaseNativeRecorder(deleteFile: Boolean) {
+        val recorder = nativeRecorder
+        val outFile = nativeRecordingFile
+        nativeRecorder = null
+        nativeRecordingFile = null
+        nativeRecordingStartedAtMs = 0L
+
+        if (recorder != null) {
+            try {
+                recorder.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                recorder.reset()
+            } catch (_: Exception) {
+            }
+            try {
+                recorder.release()
+            } catch (_: Exception) {
+            }
+        }
+        if (deleteFile) {
+            outFile?.delete()
+        }
     }
 
     override fun onDestroy() {
+        releaseNativeRecorder(deleteFile = true)
         textToSpeech?.stop()
         textToSpeech?.shutdown()
         super.onDestroy()
